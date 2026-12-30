@@ -1,0 +1,68 @@
+name: Build iOS 27 App
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    name: Compile PhotoBridge (iOS 27 SDK)
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+
+      - name: Build for iOS Device (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project PhotoBridge.xcodeproj \
+            -scheme PhotoBridge \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/ios-device \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            ONLY_ACTIVE_ARCH=NO \
+            build | tee build-device.log
+
+      - name: Build for iOS Simulator (validates SwiftUI / UIKit code)
+        run: |
+          set -o pipefail
+          xcodebuild -project PhotoBridge.xcodeproj \
+            -scheme PhotoBridge \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/ios-simulator \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            build | tee build-simulator.log
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/ios-device/Build/Products/Release-iphoneos/PhotoBridge.app build/Payload/
+          cd build && zip -qry PhotoBridge-unsigned.ipa Payload
+          ls -lh PhotoBridge-unsigned.ipa
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoBridge-iOS27-unsigned
+          path: |
+            build/PhotoBridge-unsigned.ipa
+            build-device.log
+            build-simulator.log
+          if-no-files-found: error

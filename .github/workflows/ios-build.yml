@@ -5,11 +5,43 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+concurrency:
+  group: photobridge-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build-ios:
+  validate-ios26:
+    name: Sanity compile (iOS 26 SDK)
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show SDK
+        run: xcrun --sdk iphoneos --show-sdk-version
+      - name: Build device + simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project PhotoBridge.xcodeproj -scheme PhotoBridge \
+            -configuration Release -sdk iphoneos -derivedDataPath build/ios26-device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO build | tee build-ios26-device.log
+          xcodebuild -project PhotoBridge.xcodeproj -scheme PhotoBridge \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/ios26-simulator \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO build | tee build-ios26-simulator.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Validation-Logs-iOS26
+          path: build-ios26-*.log
+          if-no-files-found: ignore
+
+  build-ios27:
     name: Compile PhotoBridge (iOS 27 SDK)
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4

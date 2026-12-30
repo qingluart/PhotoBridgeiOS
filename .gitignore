@@ -1,0 +1,5 @@
+build/
+DerivedData/
+*.log
+MacValidation/PhotoBridge-MacValidation
+.DS_Store

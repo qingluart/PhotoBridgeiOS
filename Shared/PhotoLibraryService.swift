@@ -180,11 +180,8 @@ final class PhotoLibraryService: PhotoLibraryServing, @unchecked Sendable {
 
     func photoDTO(for asset: PHAsset) -> PhotoDTO {
         let enc = PBUtils.pathEncode(asset.localIdentifier)
-        #if canImport(UIKit)
-        let filename = asset.originalFilename ?? ""
-        #else
-        let filename = ""
-        #endif
+        // 用 KVC 读取文件名，兼容 iOS 18/26/27 SDK，避免依赖较新 SDK 的 originalFilename 属性
+        let filename = asset.value(forKey: "originalFilename") as? String ?? ""
         return PhotoDTO(
             id: asset.localIdentifier,
             filename: filename,
@@ -348,11 +345,8 @@ final class PhotoLibraryService: PhotoLibraryServing, @unchecked Sendable {
 
     func albumDTO(for collection: PHAssetCollection) -> AlbumDTO {
         let count = PHAsset.fetchAssets(in: collection, options: nil).count
-        #if canImport(UIKit)
-        let created = PBUtils.isoString(collection.creationDate)
-        #else
-        let created: String? = nil
-        #endif
+        // 用 KVC 读取创建日期，兼容 iOS 18/26/27 SDK
+        let created = PBUtils.isoString(collection.value(forKey: "creationDate") as? Date)
         return AlbumDTO(
             id: collection.localIdentifier,
             name: collection.localizedTitle ?? "未命名相簿",

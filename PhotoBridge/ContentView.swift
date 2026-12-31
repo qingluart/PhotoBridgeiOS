@@ -35,7 +35,7 @@ final class ServerAuthState: @unchecked Sendable {
 
 @MainActor
 final class AppStore: ObservableObject {
-    let photos = PhotoLibraryService()
+    let photos: PhotoLibraryService
     let router: APIRouter
     let thumbnailCache = ThumbnailCache()
     let authState: ServerAuthState

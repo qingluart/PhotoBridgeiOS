@@ -1,0 +1,48 @@
+name: Sanity Compile (real iOS SDK)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+concurrency:
+  group: photobridge-sanity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sanity-intel:
+    name: Compile check on Intel macOS (real iOS SDK)
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+      - name: Build device (override deployment target for older SDK)
+        run: |
+          set -o pipefail
+          xcodebuild -project PhotoBridge.xcodeproj -scheme PhotoBridge \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build/sanity-device \
+            IPHONEOS_DEPLOYMENT_TARGET=18.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO build | tee sanity-device.log
+      - name: Build simulator (SwiftUI / UIKit typecheck)
+        run: |
+          set -o pipefail
+          xcodebuild -project PhotoBridge.xcodeproj -scheme PhotoBridge \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/sanity-simulator \
+            IPHONEOS_DEPLOYMENT_TARGET=18.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO build | tee sanity-simulator.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Sanity-Compile-Logs
+          path: sanity-*.log
+          if-no-files-found: ignore

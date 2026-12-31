@@ -1,0 +1,83 @@
+name: Build Signed iOS IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  signed-ipa:
+    name: Build & Sign PhotoBridge IPA
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare signing keychain and provisioning profile
+        env:
+          P12_BASE64: ${{ secrets.SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.SIGNING_PROVISIONING_PROFILE }}
+        run: |
+          set -euo pipefail
+          : "${P12_BASE64:?Missing secret SIGNING_P12 (base64 of .p12)}"
+          : "${P12_PASSWORD:?Missing secret SIGNING_P12_PASSWORD}"
+          : "${PROFILE_BASE64:?Missing secret SIGNING_PROVISIONING_PROFILE (base64 of .mobileprovision)}"
+
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          echo "$PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
+
+          security create-keychain -p "photobridge" "$RUNNER_TEMP/build.keychain"
+          security default-keychain -s "$RUNNER_TEMP/build.keychain"
+          security unlock-keychain -p "photobridge" "$RUNNER_TEMP/build.keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$RUNNER_TEMP/build.keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "photobridge" "$RUNNER_TEMP/build.keychain"
+
+          security cms -D -i "$RUNNER_TEMP/profile.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          PROFILE_UUID=$(plutil -extract UUID raw -o - "$RUNNER_TEMP/profile.plist")
+          echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$RUNNER_TEMP/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+
+          SIGN_IDENTITY=$(security find-identity -v -p codesigning "$RUNNER_TEMP/build.keychain" | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
+          echo "Signing identity: $SIGN_IDENTITY"
+
+      - name: Build signed app
+        env:
+          TEAM_ID: ${{ secrets.SIGNING_TEAM_ID }}
+          BUNDLE_ID: ${{ vars.BUNDLE_ID || 'com.qinglu.photobridge' }}
+        run: |
+          set -o pipefail
+          xcodebuild -project PhotoBridge.xcodeproj \
+            -scheme PhotoBridge \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/signed \
+            -allowProvisioningUpdates \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            CODE_SIGN_IDENTITY="$SIGN_IDENTITY" \
+            PROVISIONING_PROFILE="$PROFILE_UUID" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            ONLY_ACTIVE_ARCH=NO \
+            build | tee build-signed.log
+
+      - name: Verify, package and upload IPA
+        run: |
+          set -euo pipefail
+          APP="build/signed/Build/Products/Release-iphoneos/PhotoBridge.app"
+          codesign --verify --deep --strict "$APP"
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          cd build && zip -qry PhotoBridge-signed.ipa Payload
+          ls -lh PhotoBridge-signed.ipa
+
+      - name: Upload signed IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoBridge-signed
+          path: |
+            build/PhotoBridge-signed.ipa
+            build-signed.log
+          if-no-files-found: error

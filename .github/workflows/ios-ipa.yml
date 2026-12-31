@@ -1,0 +1,61 @@
+name: Build iOS IPA (Intel macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+concurrency:
+  group: photobridge-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    name: Build unsigned IPA on Intel macOS
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode & SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+
+      - name: Build device (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project PhotoBridge.xcodeproj -scheme PhotoBridge \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build/device \
+            IPHONEOS_DEPLOYMENT_TARGET=18.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO build | tee build-device.log
+
+      - name: Build simulator (SwiftUI / UIKit typecheck)
+        run: |
+          set -o pipefail
+          xcodebuild -project PhotoBridge.xcodeproj -scheme PhotoBridge \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/simulator \
+            IPHONEOS_DEPLOYMENT_TARGET=18.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO build | tee build-simulator.log
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/device/Build/Products/Release-iphoneos/PhotoBridge.app build/Payload/
+          cd build && zip -qry PhotoBridge-unsigned.ipa Payload
+          ls -lh PhotoBridge-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotoBridge-iOS-unsigned-IPA
+          path: |
+            build/PhotoBridge-unsigned.ipa
+            build-device.log
+            build-simulator.log
+          if-no-files-found: error

@@ -22,7 +22,6 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          xcrun --sdk iphonesimulator --show-sdk-version
 
       - name: Build for iOS Device (unsigned)
         run: |
@@ -39,21 +38,6 @@ jobs:
             ONLY_ACTIVE_ARCH=NO \
             build | tee build-device.log
 
-      - name: Build for iOS Simulator (validates SwiftUI / UIKit code)
-        run: |
-          set -o pipefail
-          xcodebuild -project PhotoBridge.xcodeproj \
-            -scheme PhotoBridge \
-            -configuration Release \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build/ios-simulator \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            ONLY_ACTIVE_ARCH=NO \
-            build | tee build-simulator.log
-
       - name: Package unsigned IPA
         run: |
           mkdir -p build/Payload
@@ -68,5 +52,4 @@ jobs:
           path: |
             build/PhotoBridge-unsigned.ipa
             build-device.log
-            build-simulator.log
           if-no-files-found: error

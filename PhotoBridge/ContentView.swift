@@ -2,6 +2,35 @@ import SwiftUI
 import Photos
 import UIKit
 
+// MARK: - 线程安全的鉴权状态（供网络线程同步读取）
+
+final class ServerAuthState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _token: String
+    private var _tokenRequired: Bool
+
+    init(token: String, tokenRequired: Bool) {
+        self._token = token
+        self._tokenRequired = tokenRequired
+    }
+
+    var token: String {
+        lock.lock(); defer { lock.unlock() }
+        return _token
+    }
+
+    var tokenRequired: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return _tokenRequired
+    }
+
+    func update(token: String? = nil, tokenRequired: Bool? = nil) {
+        lock.lock(); defer { lock.unlock() }
+        if let token { _token = token }
+        if let tokenRequired { _tokenRequired = tokenRequired }
+    }
+}
+
 // MARK: - 状态中心
 
 @MainActor
@@ -9,14 +38,19 @@ final class AppStore: ObservableObject {
     let photos = PhotoLibraryService()
     let router: APIRouter
     let thumbnailCache = ThumbnailCache()
+    let authState: ServerAuthState
 
     @Published var authorization: PHAuthorizationStatus
     @Published var serverStatus: ServerStatus = .idle
     @Published var lanURLs: [String] = []
     @Published var serverWanted = true
     @Published var portText = "8088"
-    @Published var token = PBUtils.randomToken()
-    @Published var tokenRequired = true
+    @Published var token: String = "" {
+        didSet { authState.update(token: token) }
+    }
+    @Published var tokenRequired: Bool = true {
+        didSet { authState.update(tokenRequired: tokenRequired) }
+    }
     @Published var logs: [String] = []
     @Published var albums: [AlbumDTO] = []
     @Published var recentPhotos: [PhotoDTO] = []
@@ -28,15 +62,16 @@ final class AppStore: ObservableObject {
     init() {
         let photos = PhotoLibraryService()
         self.photos = photos
+        let auth = ServerAuthState(token: PBUtils.randomToken(), tokenRequired: true)
+        self.authState = auth
         let router = APIRouter(
             photos: photos,
-            tokenProvider: { PBUtils.randomToken() }, // 占位，稍后绑定到 self.token
-            tokenRequiredProvider: { false }
+            tokenProvider: { auth.token },
+            tokenRequiredProvider: { auth.tokenRequired }
         )
         self.router = router
         self.authorization = photos.authorizationStatus
-        router.tokenProvider = { [weak self] in self?.token ?? "" }
-        router.tokenRequiredProvider = { [weak self] in self?.tokenRequired ?? true }
+        self.token = auth.token
         router.logHandler = { [weak self] line in
             Task { @MainActor in
                 self?.logs.insert(line, at: 0)
@@ -153,7 +188,7 @@ final class AppStore: ObservableObject {
 // MARK: - 缩略图缓存
 
 @MainActor
-final class ThumbnailCache {
+final class ThumbnailCache: ObservableObject {
     private let service = PhotoLibraryService()
     private var cache: [String: UIImage] = [:]
 
